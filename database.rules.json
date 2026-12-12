@@ -1,0 +1,27 @@
+{
+  "rules": {
+    "mealPlannerV1": {
+      "$uid": {
+        ".read": "auth != null && auth.uid === $uid",
+        "foods": {
+          "$id": {
+            ".write": "auth != null && auth.uid === $uid",
+            ".validate": "newData.isString() && newData.val().length <= 16384"
+          }
+        },
+        "meals": {
+          "$id": {
+            ".write": "auth != null && auth.uid === $uid",
+            ".validate": "newData.isString() && newData.val().length <= 16384"
+          }
+        },
+        "templates": {
+          "$id": {
+            ".write": "auth != null && auth.uid === $uid",
+            ".validate": "newData.isString() && newData.val().length <= 16384"
+          }
+        }
+      }
+    }
+  }
+}
