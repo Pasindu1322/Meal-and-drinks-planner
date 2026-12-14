@@ -55,6 +55,7 @@ class PlannerApp extends StatelessWidget {
           height: 71,
         ),
       ),
+      // Android opens the planner through Firebase sign-in.
       home: !kIsWeb && defaultTargetPlatform == TargetPlatform.android
           ? const PlannerAccess()
           : const PlannerHome(),

@@ -6,10 +6,26 @@ List<Food> findSavedFoods(String query, Iterable<Food> saved) {
   final normalized = _normalize(query);
   if (normalized.isEmpty) return const [];
   final terms = normalized.split(' ');
-  return saved.where((food) {
-    final words = _normalize(food.name).split(' ');
-    return terms.every((term) => words.any((word) => word.startsWith(term)));
-  }).toList();
+  final main = <Food>[];
+  final related = <Food>[];
+  final other = <Food>[];
+
+  for (final food in saved) {
+    final name = food.name.toLowerCase();
+    final words = _normalize(name).split(' ');
+    if (!terms.every((term) => words.any((word) => word.startsWith(term)))) {
+      continue;
+    }
+    // Put plain rice before rice cakes and dishes served with rice.
+    if (name == normalized || name.startsWith('$normalized,')) {
+      main.add(food);
+    } else if (name.startsWith(terms.first)) {
+      related.add(food);
+    } else {
+      other.add(food);
+    }
+  }
+  return [...main, ...related, ...other];
 }
 
 String _normalize(String text) =>

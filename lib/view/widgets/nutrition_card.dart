@@ -3,7 +3,7 @@ import 'package:flutter/material.dart';
 import '../../model/food.dart';
 
 String pretty(double amount) =>
-    amount.toStringAsFixed(amount == amount.roundToDouble() ? 0 : 1);
+    amount.toStringAsFixed(2).replaceFirst(RegExp(r'\.?0+$'), '');
 
 class NutritionCard extends StatelessWidget {
   const NutritionCard({
