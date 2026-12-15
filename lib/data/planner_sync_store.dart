@@ -67,6 +67,7 @@ class PlannerSyncStore {
 
   Future<void> _load() async {
     try {
+      // Load saved plans and unsent edits before connecting.
       final raw = await readCache();
       if (raw != null) {
         final cached = jsonDecode(raw) as Map<String, dynamic>;
@@ -90,6 +91,7 @@ class PlannerSyncStore {
     }
   }
 
+  // Save edits on the device before trying to upload them.
   Future<void> apply(Map<String, String?> changes) => _ordered(() async {
     await _saveCache(_cloudRecords, {
       ..._pendingChanges,
@@ -224,6 +226,7 @@ class PlannerSyncStore {
 
   void _publish() {
     if (_closed) return;
+    // Show unsent edits on top of the last cloud copy.
     final value = PlannerSyncState(
       data: decodePlannerRecords(
         applyPlannerChanges(_cloudRecords, _pendingChanges),

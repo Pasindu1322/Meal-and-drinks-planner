@@ -91,6 +91,7 @@ class _SignInScreenState extends State<SignInScreen> {
         }
       }
     } on FirebaseAuthException catch (error) {
+      // Show the same reset message for unknown emails.
       if (page == _AuthPage.reset && error.code == 'user-not-found') {
         message = _resetConfirmation;
       } else {

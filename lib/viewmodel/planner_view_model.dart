@@ -2,11 +2,27 @@ import 'dart:convert';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../data/food_catalog.dart';
 import '../data/local_planner_store.dart';
 import '../data/planner_records.dart';
 import '../data/planner_sync_store.dart';
+import '../data/saved_food_search.dart';
 import '../model/food.dart';
 import '../model/meal.dart';
+
+// Read the bundled workbook once. It stays separate from account data.
+final foodCatalogProvider = FutureProvider<List<Food>>(
+  (ref) => loadFoodCatalog(),
+);
+
+final catalogSearchProvider = Provider.autoDispose
+    .family<AsyncValue<List<Food>>, String>(
+      (ref, query) => ref
+          .watch(foodCatalogProvider)
+          .whenData(
+            (items) => query.isEmpty ? items : findSavedFoods(query, items),
+          ),
+    );
 
 final plannerSyncProvider = Provider<PlannerSyncStore?>(
   (ref) => null,
@@ -61,6 +77,7 @@ class PlannerViewModel extends StreamNotifier<PlannerData> {
     final sync = ref.read(plannerSyncProvider);
     if (sync != null) return sync.apply({path: value});
 
+    // Run local saves one at a time.
     final operation = _pendingWrite.then((_) async {
       final next = decodePlannerRecords(
         applyPlannerChanges(encodePlannerRecords(state.requireValue), {
