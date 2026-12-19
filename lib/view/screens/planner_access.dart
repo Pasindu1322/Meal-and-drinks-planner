@@ -1,6 +1,5 @@
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
-import 'package:firebase_database/firebase_database.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_sign_in/google_sign_in.dart';
@@ -27,8 +26,6 @@ class _PlannerAccessState extends State<PlannerAccess> {
     'PLANNER_SYNC_ENABLED',
     defaultValue: true,
   );
-  static const _databaseUrl =
-      'https://mealplaner-35138-default-rtdb.asia-southeast1.firebasedatabase.app';
   late Stream<User?> _session = _observeSession();
   bool _signingOut = false;
   bool _googleReady = false;
@@ -89,17 +86,18 @@ class _PlannerAccessState extends State<PlannerAccess> {
     );
     if (!_syncEnabled) return home;
 
+    // Keep saved plans separate for each signed-in account.
     return ProviderScope(
       key: ValueKey(uid),
       overrides: [
         plannerSyncProvider.overrideWith((ref) {
           final local = LocalPlannerStore();
-          final database = FirebaseDatabase.instanceFor(
-            app: Firebase.app(),
-            databaseURL: _databaseUrl,
-          );
           final store = PlannerSyncStore(
-            remote: FirebasePlannerRemote(database, uid),
+            remote: RestPlannerRemote(
+              uid: uid,
+              token: () async =>
+                  FirebaseAuth.instance.currentUser?.getIdToken(),
+            ),
             readCache: () => local.readSyncCache(uid),
             writeCache: (snapshot) => local.writeSyncCache(uid, snapshot),
             readLegacy: local.load,

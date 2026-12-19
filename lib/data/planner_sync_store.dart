@@ -11,7 +11,8 @@ class PlannerSyncState {
     required this.pending,
     required this.connected,
     required this.receivedCloudData,
-    required this.failed,
+    required this.error,
+    required this.notice,
     required this.canImport,
   });
 
@@ -19,7 +20,9 @@ class PlannerSyncState {
   final int pending;
   final bool connected;
   final bool receivedCloudData;
-  final bool failed;
+  final String? error;
+  final String? notice;
+  bool get failed => error != null;
   final bool canImport;
 }
 
@@ -45,11 +48,13 @@ class PlannerSyncStore {
   Map<String, String?> _pendingChanges = {};
   Map<String, String> _legacy = {};
   PlannerSyncState? _current;
-  int _snapshotVersion = 0;
+  Map<String, String?> _originals = {};
   bool _imported = false;
   bool _connected = false;
   bool _received = false;
-  bool _failed = false;
+  String? _readError;
+  String? _writeError;
+  String? _notice;
   bool _sending = false;
   bool _closed = false;
 
@@ -73,6 +78,11 @@ class PlannerSyncStore {
         final cached = jsonDecode(raw) as Map<String, dynamic>;
         _cloudRecords = Map<String, String>.from(cached['records'] as Map);
         _pendingChanges = Map<String, String?>.from(cached['pending'] as Map);
+        // Older saves kept only the last cloud records.
+        final saved = cached['bases'] as Map? ?? _cloudRecords;
+        _originals = {
+          for (final key in _pendingChanges.keys) key: saved[key] as String?,
+        };
         _imported = cached['imported'] == true;
       }
       if (!_imported) {
@@ -82,7 +92,7 @@ class PlannerSyncStore {
       _publish();
       _connection = remote.connections.listen(
         _connectionChanged,
-        onError: _error,
+        onError: _readFailed,
       );
       _records ??= _recordSubscription();
     } catch (_) {
@@ -91,14 +101,36 @@ class PlannerSyncStore {
     }
   }
 
-  // Save edits on the device before trying to upload them.
-  Future<void> apply(Map<String, String?> changes) => _ordered(() async {
-    await _saveCache(_cloudRecords, {
-      ..._pendingChanges,
-      ...changes,
-    }, _imported);
-    _flush();
-  });
+  String? _originalValue(String key, String? original) {
+    final saved = _cloudRecords[key];
+    if (original == null || original == saved) return saved;
+    if (saved == null) return original;
+
+    // Older records can store the same number as 100 or 100.0.
+    final item = decodePlannerRecords({key: saved});
+    final formatted = encodePlannerRecords(item)[key];
+    return formatted == original ? saved : original;
+  }
+
+  Future<void> apply(Map<String, String?> changes, {String? original}) =>
+      _ordered(() async {
+        _notice = null;
+        // Keep the version from before the first offline edit.
+        final originals = Map.of(_originals);
+        for (final key in changes.keys) {
+          if (!originals.containsKey(key)) {
+            originals[key] = _originalValue(key, original);
+          }
+        }
+        final pending = {..._pendingChanges, ...changes};
+        await _saveCache(
+          _cloudRecords,
+          pending,
+          _imported,
+          originals: originals,
+        );
+        unawaited(_flush());
+      });
 
   Future<void> importLegacy() => _ordered(() async {
     if (_imported || _legacy.isEmpty || !_received) return;
@@ -109,25 +141,29 @@ class PlannerSyncStore {
           entry.key: entry.value,
     };
     await _saveCache(_cloudRecords, {..._pendingChanges, ...changes}, true);
-    _flush();
+    unawaited(_flush());
   });
 
   void retry() {
     if (_closed) return;
-    _failed = false;
-    _records ??= _recordSubscription();
-    _publish();
-    _flush();
+    // Reconnect first if the laptop API was offline.
+    if (_connected) {
+      unawaited(_flush());
+    } else {
+      unawaited(remote.refresh());
+    }
   }
 
   void close() {
     _closed = true;
     unawaited(_connection?.cancel());
     unawaited(_records?.cancel());
+    unawaited(remote.close());
     unawaited(_events.close());
   }
 
   Future<void> _ordered(Future<void> Function() action) {
+    // Save one change at a time.
     final job = _cacheQueue.then((_) async {
       if (!_closed) await action();
     });
@@ -138,90 +174,114 @@ class PlannerSyncStore {
   Future<void> _saveCache(
     Map<String, String> records,
     Map<String, String?> pending,
-    bool imported,
-  ) async {
+    bool imported, {
+    Map<String, String?>? originals,
+  }) async {
+    originals ??= {for (final key in pending.keys) key: _originals[key]};
     await writeCache(
       jsonEncode({
         'records': records,
         'pending': pending,
+        'bases': originals,
         'imported': imported,
       }),
     );
     _cloudRecords = records;
     _pendingChanges = pending;
+    _originals = originals;
     _imported = imported;
     _publish();
   }
 
   void _connectionChanged(bool connected) {
+    if (_closed) return;
     _connected = connected;
+    _readError = null;
     if (connected) {
-      _failed = false;
       _records ??= _recordSubscription();
-      _flush();
+      unawaited(_flush());
     }
+    _publish();
+  }
+
+  void _readFailed(Object error) {
+    _connected = false;
+    _readError = SyncError.describe(error);
     _publish();
   }
 
   StreamSubscription<Map<String, String>> _recordSubscription() =>
-      remote.records.listen(
-        (records) {
-          final save = _ordered(() async {
-            // Decode before replacing the last usable local copy.
-            decodePlannerRecords(records);
-            _snapshotVersion++;
-            _received = true;
-            await _saveCache(records, _pendingChanges, _imported);
-            _flush();
-          });
-          unawaited(save.catchError(_error));
-        },
-        onError: (Object error) {
-          unawaited(_records?.cancel());
-          _records = null;
-          _received = false;
-          _error(error);
-        },
-      );
+      remote.records.listen((records) {
+        final save = _ordered(() async {
+          decodePlannerRecords(records);
+          _received = true;
+          await _saveCache(records, _pendingChanges, _imported);
+          unawaited(_flush());
+        });
+        unawaited(save.catchError(_readFailed));
+      }, onError: _readFailed);
 
-  void _flush() {
-    if (_closed ||
-        !_connected ||
-        !_received ||
-        _sending ||
-        _failed ||
-        _pendingChanges.isEmpty) {
-      return;
-    }
+  Future<void> _flush() async {
+    if (_closed || !_connected || !_received) return;
+    if (_sending || _pendingChanges.isEmpty) return;
+
+    final entry = _pendingChanges.entries.first;
     _sending = true;
-    unawaited(_send(Map.of(_pendingChanges), _snapshotVersion));
-  }
-
-  Future<void> _send(Map<String, String?> sent, int snapshotVersion) async {
     try {
-      await remote.update(sent);
-      await _ordered(() async {
-        final remaining = Map.of(_pendingChanges);
-        for (final entry in sent.entries) {
-          if (remaining[entry.key] == entry.value) remaining.remove(entry.key);
-        }
-        // A newer listener event may contain another device's subsequent edit.
-        final records = _snapshotVersion == snapshotVersion
-            ? applyPlannerChanges(_cloudRecords, sent)
-            : _cloudRecords;
-        await _saveCache(records, remaining, _imported);
-      });
+      await _send(entry.key, entry.value);
     } catch (error) {
-      _error(error);
+      // Leave the change on the phone for the next retry.
+      _writeError = SyncError.describe(error);
+      _publish();
+      return;
     } finally {
       _sending = false;
-      _flush();
     }
+    unawaited(_flush());
   }
 
-  void _error(Object _) {
-    _failed = true;
-    _publish();
+  Future<void> _send(String key, String? sent) async {
+    try {
+      await remote.update(key, sent, _originals[key]);
+    } on PlannerConflict catch (conflict) {
+      await _ordered(() => _resolveConflict(key, conflict.current));
+      return;
+    }
+
+    await _ordered(() async {
+      final records = applyPlannerChanges(_cloudRecords, {key: sent});
+      final pending = Map.of(_pendingChanges);
+      final originals = Map.of(_originals);
+      if (pending[key] == sent) {
+        pending.remove(key);
+        originals.remove(key);
+      } else {
+        // Keep any newer edit made while this one was uploading.
+        originals[key] = sent;
+      }
+      _writeError = null;
+      await _saveCache(records, pending, _imported, originals: originals);
+    });
+  }
+
+  Future<void> _resolveConflict(String key, String? current) async {
+    final records = applyPlannerChanges(_cloudRecords, {key: current});
+    decodePlannerRecords(records);
+    final pending = Map.of(_pendingChanges);
+    final local = pending.remove(key);
+    final originals = Map.of(_originals)..remove(key);
+    if (local == null && current != null) {
+      _notice = 'Another device edited this item. It was not deleted.';
+    } else if (local != null && local != current) {
+      // Save the phone's edit as a copy and keep the server version.
+      final copy = conflictCopy(key, local);
+      pending[copy.key] = copy.value;
+      originals[copy.key] = null;
+      final location = copy.key.startsWith('foods/') ? 'Library' : 'Templates';
+      _notice = 'Another device changed this item. Your copy is in $location.';
+    }
+    _writeError = null;
+    await _saveCache(records, pending, _imported, originals: originals);
   }
 
   void _publish() {
@@ -234,7 +294,8 @@ class PlannerSyncStore {
       pending: _pendingChanges.length,
       connected: _connected,
       receivedCloudData: _received,
-      failed: _failed,
+      error: _readError ?? _writeError,
+      notice: _notice,
       canImport: !_imported && _legacy.isNotEmpty,
     );
     _current = value;

@@ -44,7 +44,8 @@ final plannerProvider = StreamNotifierProvider<PlannerViewModel, PlannerData>(
 );
 
 class PlannerViewModel extends StreamNotifier<PlannerData> {
-  final _store = LocalPlannerStore();
+  // Signed-in users already have a store for their account.
+  late final _store = LocalPlannerStore();
   Future<void> _pendingWrite = Future<void>.value();
 
   @override
@@ -58,32 +59,38 @@ class PlannerViewModel extends StreamNotifier<PlannerData> {
     }
   }
 
-  Future<void> putFood(Food food) =>
-      _write(foodPath(food.id), jsonEncode(food.toJson()));
+  Future<void> putFood(Food food, {Food? original}) =>
+      _write(foodPath(food.id), food.toJson(), original?.toJson());
 
-  Future<void> removeFood(String id) => _write(foodPath(id), null);
+  Future<void> removeFood(String id, {Food? original}) =>
+      _write(foodPath(id), null, original?.toJson());
 
-  Future<void> putMeal(Meal meal) =>
-      _write(mealPath(meal.id), jsonEncode(meal.toJson()));
+  Future<void> putMeal(Meal meal, {Meal? original}) =>
+      _write(mealPath(meal.id), meal.toJson(), original?.toJson());
 
-  Future<void> removeMeal(String id) => _write(mealPath(id), null);
+  Future<void> removeMeal(String id, {Meal? original}) =>
+      _write(mealPath(id), null, original?.toJson());
 
-  Future<void> putTemplate(Meal meal) =>
-      _write(templatePath(meal.id), jsonEncode(meal.toJson()));
+  Future<void> putTemplate(Meal meal, {Meal? original}) =>
+      _write(templatePath(meal.id), meal.toJson(), original?.toJson());
 
-  Future<void> removeTemplate(String id) => _write(templatePath(id), null);
+  Future<void> removeTemplate(String id, {Meal? original}) =>
+      _write(templatePath(id), null, original?.toJson());
 
-  Future<void> _write(String path, String? value) {
+  Future<void> _write(String path, Map? data, Map? original) {
+    final value = data == null ? null : jsonEncode(data);
+    final changes = {path: value};
     final sync = ref.read(plannerSyncProvider);
-    if (sync != null) return sync.apply({path: value});
+    if (sync != null) {
+      // The API checks the old value before an edit or delete.
+      final previous = original == null ? null : jsonEncode(original);
+      return sync.apply(changes, original: previous);
+    }
 
     // Run local saves one at a time.
     final operation = _pendingWrite.then((_) async {
-      final next = decodePlannerRecords(
-        applyPlannerChanges(encodePlannerRecords(state.requireValue), {
-          path: value,
-        }),
-      );
+      final records = encodePlannerRecords(state.requireValue);
+      final next = decodePlannerRecords(applyPlannerChanges(records, changes));
       await _store.save(next);
       state = AsyncData(next);
     });

@@ -3,7 +3,8 @@
     <application
         android:label="Meal &amp; Drink Planner"
         android:name="${applicationName}"
-        android:icon="@mipmap/ic_launcher">
+        android:icon="@mipmap/ic_launcher"
+        android:networkSecurityConfig="@xml/planner_api_network_security">
         <activity
             android:name=".MainActivity"
             android:exported="true"

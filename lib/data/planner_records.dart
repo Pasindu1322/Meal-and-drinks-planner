@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math';
 
 import '../model/food.dart';
 import '../model/meal.dart';
@@ -37,11 +38,26 @@ Map<String, String> applyPlannerChanges(
 ) {
   final result = Map.of(records);
   for (final entry in changes.entries) {
-    if (entry.value case final value?) {
-      result[entry.key] = value;
-    } else {
+    final value = entry.value;
+    if (value == null) {
       result.remove(entry.key);
+    } else {
+      result[entry.key] = value;
     }
   }
   return result;
+}
+
+// Keep meal copies in Templates so daily totals stay the same.
+MapEntry<String, String> conflictCopy(String key, String local) {
+  final data = jsonDecode(local) as Map<String, dynamic>;
+  final isFood = key.startsWith('foods/');
+  final food = isFood ? data : data['food'] as Map<String, dynamic>;
+  final time = DateTime.now().microsecondsSinceEpoch;
+  final suffix = Random.secure().nextInt(1 << 30);
+  final id = 'copy_${time}_$suffix';
+  data['id'] = id;
+  food['name'] = 'Conflict copy - ${food['name']}';
+  final path = isFood ? foodPath(id) : templatePath(id);
+  return MapEntry(path, jsonEncode(data));
 }
