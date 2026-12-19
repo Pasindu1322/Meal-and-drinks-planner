@@ -60,4 +60,41 @@ void main() {
     await tester.pumpAndSettle();
     expect(result?.slot, 'Dinner');
   });
+
+  testWidgets('keeps the template id when editing a template', (tester) async {
+    const template = Meal(
+      'template-1',
+      bread,
+      '2026-12-01',
+      'Breakfast',
+      100,
+      false,
+    );
+    Meal? result;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => TextButton(
+              onPressed: () async => result = await showDialog<Meal>(
+                context: context,
+                builder: (_) => const MealEditor(
+                  foods: [bread],
+                  day: '2026-12-02',
+                  template: template,
+                ),
+              ),
+              child: const Text('Open'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Open'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+    await tester.pumpAndSettle();
+    expect(result?.id, 'template-1');
+    expect(result?.day, '2026-12-01');
+  });
 }

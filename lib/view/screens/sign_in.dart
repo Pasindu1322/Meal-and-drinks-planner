@@ -23,7 +23,28 @@ class SignInScreen extends StatefulWidget {
 enum _AuthPage { signIn, register, reset }
 
 class _SignInScreenState extends State<SignInScreen> {
-  static final _emailPattern = RegExp(r'^[^@\s]+@[^@\s]+$');
+  static bool _validEmail(String email) {
+    final parts = email.split('@');
+    if (email.length > 254 || parts.length != 2) return false;
+
+    // Check the part before @.
+    final name = parts.first;
+    if (name.isEmpty || name.length > 64) return false;
+    if (name.startsWith('.') || name.endsWith('.') || name.contains('..')) {
+      return false;
+    }
+    final local = RegExp(r"^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+$");
+    if (!local.hasMatch(name)) return false;
+
+    // Check each part of the domain, including the ending.
+    final domain = parts.last.split('.');
+    if (domain.length < 2) return false;
+    final label = RegExp(r'^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$');
+    if (!domain.every(label.hasMatch)) return false;
+    final ending = RegExp(r'^(?:[a-zA-Z]{2,63}|xn--[a-zA-Z0-9-]+)$');
+    return ending.hasMatch(domain.last);
+  }
+
   static const _resetConfirmation =
       'If an account matches that email, you’ll receive a password reset link. '
       'Check your inbox and spam folder.';
@@ -167,7 +188,7 @@ class _SignInScreenState extends State<SignInScreen> {
                   ? TextInputAction.done
                   : TextInputAction.next,
               decoration: _field('Email address', Icons.mail_outline_rounded),
-              validator: (value) => _emailPattern.hasMatch(value?.trim() ?? '')
+              validator: (value) => _validEmail(value?.trim() ?? '')
                   ? null
                   : 'Enter a valid email address.',
               onFieldSubmitted: reset ? (_) => _submit() : null,

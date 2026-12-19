@@ -50,14 +50,13 @@ class _MealEditorState extends State<MealEditor> {
 
   @override
   Widget build(BuildContext context) {
+    final source = widget.existing ?? widget.template;
     final slot = _slot;
     final amount = double.tryParse(_amount.text);
     final valid =
         amount != null && amount.isFinite && amount > 0 && amount <= 10000;
     return AlertDialog(
-      title: Text(
-        widget.existing == null ? 'Plan food or drink' : 'Edit planned item',
-      ),
+      title: Text(source == null ? 'Plan food or drink' : 'Edit planned item'),
       content: SingleChildScrollView(
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -118,9 +117,9 @@ class _MealEditorState extends State<MealEditor> {
               ? () => Navigator.pop(
                   context,
                   Meal(
-                    widget.existing?.id ?? newId(),
+                    widget.existing?.id ?? widget.template?.id ?? newId(),
                     _food,
-                    widget.existing?.day ?? widget.day,
+                    source?.day ?? widget.day,
                     slot,
                     amount,
                     widget.existing?.eaten ?? false,

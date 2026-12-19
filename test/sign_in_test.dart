@@ -6,6 +6,61 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:meal_and_drinks_planner/view/screens/sign_in.dart';
 
 void main() {
+  testWidgets('checks email format before submitting each account form', (
+    tester,
+  ) async {
+    final calls = <String>[];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: SignInScreen(
+          signIn: (email, _) async => calls.add(email),
+          register: (email, _) async => calls.add(email),
+          sendPasswordReset: (email) async => calls.add(email),
+          signInWithGoogle: () async {},
+        ),
+      ),
+    );
+    Future<void> tap(String text) async {
+      final target = find.text(text).last;
+      await tester.ensureVisible(target);
+      await tester.tap(target);
+      await tester.pumpAndSettle();
+    }
+
+    final fields = find.byType(TextFormField);
+    await tester.enterText(fields.at(1), 'Pass1234');
+    for (final email in [
+      'a@b',
+      'a@b..com',
+      '.a@b.com',
+      'a.@b.com',
+      'a..b@test.com',
+      'a@-test.com',
+      'a@b-.lk',
+      'a b@test.lk',
+      'a@@test.lk',
+      'a@test.12',
+      'a@exam_ple.com',
+    ]) {
+      await tester.enterText(fields.first, email);
+      await tap('Sign in');
+      expect(find.text('Enter a valid email address.'), findsOneWidget);
+    }
+    await tap('Create account');
+    await tester.enterText(fields.at(1), 'Pass1234');
+    await tester.enterText(fields.at(2), 'Pass1234');
+    await tap('Create account');
+    expect(find.text('Enter a valid email address.'), findsOneWidget);
+    await tap('Back to sign in');
+    await tap('Forgot password?');
+    await tap('Send reset link');
+    expect(find.text('Enter a valid email address.'), findsOneWidget);
+    expect(calls, isEmpty);
+    await tester.enterText(fields.first, ' first.last+plan@my-school.edu.lk ');
+    await tap('Send reset link');
+    expect(calls, ['first.last+plan@my-school.edu.lk']);
+  });
+
   testWidgets('prefills email and requests a reset only once while sending', (
     tester,
   ) async {

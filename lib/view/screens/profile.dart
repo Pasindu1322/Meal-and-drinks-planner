@@ -1,9 +1,8 @@
 import 'package:firebase_auth/firebase_auth.dart';
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-import '../../data/food_search_settings.dart';
+import '../../data/planner_api_settings.dart';
 import '../widgets/planner_visuals.dart';
 
 class ProfileScreen extends StatefulWidget {
@@ -11,84 +10,77 @@ class ProfileScreen extends StatefulWidget {
     super.key,
     required this.account,
     required this.canSignOut,
-    this.settings = const FoodSearchSettings(),
   });
 
   final User? account;
   final bool canSignOut;
-  final FoodSearchSettings settings;
 
   @override
   State<ProfileScreen> createState() => _ProfileScreenState();
 }
 
 class _ProfileScreenState extends State<ProfileScreen> {
-  final _form = GlobalKey<FormState>();
-  final _address = TextEditingController();
-  bool _loading = true;
-  bool _saving = false;
+  final _apiHost = TextEditingController(text: PlannerApiSettings.defaultHost);
+  PlannerApiSettings? _apiSettings;
+  bool _savingApiHost = false;
+
+  PlannerApiSettings get _settings => _apiSettings ??= PlannerApiSettings();
 
   @override
   void initState() {
     super.initState();
-    _loadEndpoint();
+    _loadApiHost();
   }
 
   @override
   void dispose() {
-    _address.dispose();
+    _apiHost.dispose();
     super.dispose();
   }
 
-  Future<void> _loadEndpoint() async {
+  Future<void> _loadApiHost() async {
     try {
-      final endpoint = await widget.settings.loadEndpoint();
-      if (mounted) _address.text = FoodSearchSettings.displayAddress(endpoint);
+      final host = await _settings.loadHost();
+      if (mounted) _apiHost.text = host;
     } catch (_) {
-      if (mounted) _showMessage('Could not load the saved API address.');
-    } finally {
-      if (mounted) setState(() => _loading = false);
+      // Keep the emulator default when the preference store is unavailable.
     }
   }
 
-  Future<void> _saveEndpoint({bool useDefault = false}) async {
-    if (_loading || _saving) return;
-    Uri? endpoint;
-    if (!useDefault) {
-      if (!_form.currentState!.validate()) return;
-      final entered = FoodSearchSettings.parseEndpoint(_address.text)!;
-      endpoint = entered.path.isEmpty || entered.path == '/'
-          ? entered.replace(path: '/search')
-          : entered;
+  Future<void> _saveApiHost() async {
+    // Save the laptop address used by the online summary API.
+    final host = _apiHost.text.trim();
+    if (!PlannerApiSettings.isValidIpv4(host)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Enter a valid IPv4 address.')),
+      );
+      return;
     }
-    FocusScope.of(context).unfocus();
-    setState(() => _saving = true);
+    setState(() => _savingApiHost = true);
     try {
-      await widget.settings.saveOverride(endpoint);
+      await _settings.saveHost(host);
       if (!mounted) return;
-      _form.currentState?.reset();
-      _address.text = FoodSearchSettings.displayAddress(
-        endpoint ?? FoodSearchSettings.defaultEndpoint,
-      );
-      _showMessage(
-        useDefault ? 'Default API address restored.' : 'API address saved.',
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Laptop API address saved.')),
       );
     } catch (_) {
-      if (mounted) _showMessage('Could not save the API address.');
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Could not save the API address.')),
+        );
+      }
     } finally {
-      if (mounted) setState(() => _saving = false);
+      if (mounted) setState(() => _savingApiHost = false);
     }
   }
 
-  void _showMessage(String message) {
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(message)));
-  }
-
-  Future<void> _copyUid(String uid) async {
+  Future<void> _copyUid(BuildContext context, String uid) async {
     await Clipboard.setData(ClipboardData(text: uid));
-    if (mounted) _showMessage('Firebase UID copied.');
+    if (context.mounted) {
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(const SnackBar(content: Text('Firebase UID copied.')));
+    }
   }
 
   Widget _accountCard(BuildContext context) {
@@ -140,7 +132,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     ),
                   ),
                   IconButton(
-                    onPressed: () => _copyUid(account.uid),
+                    onPressed: () => _copyUid(context, account.uid),
                     icon: const Icon(Icons.copy_rounded),
                     tooltip: 'Copy Firebase UID',
                   ),
@@ -153,60 +145,48 @@ class _ProfileScreenState extends State<ProfileScreen> {
     );
   }
 
-  Widget _apiCard() => Card(
+  Widget _apiSettingsCard(BuildContext context) => Card(
     child: Padding(
       padding: const EdgeInsets.all(16),
-      child: Form(
-        key: _form,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            const Text(
-              kDebugMode
-                  ? 'Enter 10.0.2.2 for the emulator or your laptop’s Wi-Fi IP on a phone.'
-                  : 'Enter the HTTPS address of your food search server.',
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            'Laptop API address',
+            style: Theme.of(context).textTheme.titleMedium,
+          ),
+          const SizedBox(height: 6),
+          const Text(
+            'Enter the laptop IPv4 address only. Example: 192.168.137.1',
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _apiHost,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            inputFormatters: [
+              FilteringTextInputFormatter.allow(RegExp(r'[0-9.]')),
+            ],
+            maxLength: 15,
+            decoration: const InputDecoration(
+              labelText: 'IPv4 address',
+              hintText: '10.0.2.2',
+              prefixIcon: Icon(Icons.laptop_outlined),
+              counterText: '',
             ),
-            const SizedBox(height: 12),
-            TextFormField(
-              controller: _address,
-              enabled: !_loading && !_saving,
-              keyboardType: TextInputType.url,
-              autocorrect: false,
-              enableSuggestions: false,
-              decoration: const InputDecoration(
-                labelText: kDebugMode ? 'IP address' : 'HTTPS address',
-                hintText: kDebugMode
-                    ? '10.168.9.1'
-                    : 'https://example.com/search',
-                prefixIcon: Icon(Icons.link_rounded),
-              ),
-              validator: (value) =>
-                  FoodSearchSettings.parseEndpoint(value ?? '') == null
-                  ? (kDebugMode
-                        ? 'Enter a private IP address or a valid API URL.'
-                        : 'Enter a valid HTTPS URL.')
-                  : null,
-              onFieldSubmitted: (_) => _saveEndpoint(),
-            ),
-            const SizedBox(height: 12),
-            Wrap(
-              spacing: 8,
-              runSpacing: 6,
-              children: [
-                FilledButton(
-                  onPressed: _loading || _saving ? null : _saveEndpoint,
-                  child: const Text('Save'),
-                ),
-                TextButton(
-                  onPressed: _loading || _saving
-                      ? null
-                      : () => _saveEndpoint(useDefault: true),
-                  child: const Text('Use default'),
-                ),
-              ],
-            ),
-          ],
-        ),
+          ),
+          const SizedBox(height: 10),
+          OutlinedButton.icon(
+            onPressed: _savingApiHost ? null : _saveApiHost,
+            icon: _savingApiHost
+                ? const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.save_outlined),
+            label: Text(_savingApiHost ? 'Saving...' : 'Save API address'),
+          ),
+        ],
       ),
     ),
   );
@@ -226,14 +206,12 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 const SectionTitle('Account'),
                 _accountCard(context),
                 const SizedBox(height: 20),
-                const SectionTitle('Laptop API address'),
-                _apiCard(),
+                const SectionTitle('Connection'),
+                _apiSettingsCard(context),
                 if (widget.canSignOut) ...[
                   const SizedBox(height: 20),
                   OutlinedButton.icon(
-                    onPressed: _saving
-                        ? null
-                        : () => Navigator.of(context).pop(true),
+                    onPressed: () => Navigator.of(context).pop(true),
                     icon: const Icon(Icons.logout_rounded),
                     label: const Text('Sign out'),
                   ),

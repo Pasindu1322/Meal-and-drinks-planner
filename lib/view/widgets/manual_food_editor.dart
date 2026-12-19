@@ -8,10 +8,12 @@ class ManualFoodEditor extends StatefulWidget {
     super.key,
     required this.initialName,
     this.initialUnit = 'g',
+    this.initialFood,
   });
 
   final String initialName;
   final String initialUnit;
+  final Food? initialFood;
 
   @override
   State<ManualFoodEditor> createState() => _ManualFoodEditorState();
@@ -19,11 +21,23 @@ class ManualFoodEditor extends StatefulWidget {
 
 class _ManualFoodEditorState extends State<ManualFoodEditor> {
   final _form = GlobalKey<FormState>();
-  late final _name = TextEditingController(text: widget.initialName);
-  final _amounts = {
-    for (final nutrient in Nutrient.values) nutrient: TextEditingController(),
-  };
-  late String _unit = widget.initialUnit;
+  late final TextEditingController _name;
+  late final Map<Nutrient, TextEditingController> _amounts;
+  late String _unit;
+
+  @override
+  void initState() {
+    super.initState();
+    final initial = widget.initialFood;
+    _name = TextEditingController(text: initial?.name ?? widget.initialName);
+    _unit = initial?.unit ?? widget.initialUnit;
+    _amounts = {
+      for (final nutrient in Nutrient.values)
+        nutrient: TextEditingController(
+          text: initial?.values[nutrient]?.toString() ?? '',
+        ),
+    };
+  }
 
   @override
   void dispose() {
@@ -44,19 +58,22 @@ class _ManualFoodEditorState extends State<ManualFoodEditor> {
         if (_number(entry.value.text) case final double amount)
           entry.key: amount,
     };
+    final initial = widget.initialFood;
     final food = Food(
-      'manual:${newId()}',
+      initial?.id ?? 'manual:${newId()}',
       _name.text.trim(),
       _unit,
       values,
-      source: 'Entered manually',
+      source: initial?.source ?? 'Entered manually',
     );
     Navigator.pop(context, (food, plan));
   }
 
   @override
   Widget build(BuildContext context) => AlertDialog(
-    title: const Text('Add food manually'),
+    title: Text(
+      widget.initialFood == null ? 'Add food manually' : 'Edit saved food',
+    ),
     scrollable: true,
     content: Form(
       key: _form,
