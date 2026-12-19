@@ -2,10 +2,10 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../data/saved_food_search.dart';
+import '../../data/meal_summary_api.dart';
+import '../../data/planner_sync_store.dart';
 import '../../model/food.dart';
 import '../../model/meal.dart';
-import '../../viewmodel/food_search_view_model.dart';
 import '../../viewmodel/planner_view_model.dart';
 import '../widgets/manual_food_editor.dart';
 import '../widgets/meal_editor.dart';
@@ -32,7 +32,7 @@ enum _PlannerTab {
   final IconData icon;
 }
 
-enum _MealAction { toggleConsumed, saveTemplate, delete }
+enum _MealAction { edit, toggleConsumed, saveTemplate, addToPlan, delete }
 
 class PlannerHome extends ConsumerStatefulWidget {
   const PlannerHome({super.key, this.account, this.onSignOut});
@@ -46,9 +46,18 @@ class PlannerHome extends ConsumerStatefulWidget {
 
 class _PlannerHomeState extends ConsumerState<PlannerHome> {
   final _query = TextEditingController();
+  final _mealSummaryApi = MealSummaryApi();
+  String _searchQuery = '';
   _PlannerTab _tab = _PlannerTab.today;
   DateTime _date = DateTime.now();
   String? _pendingSlot;
+
+  @override
+  void initState() {
+    super.initState();
+    // Start reading the food list before the library opens.
+    ref.read(foodCatalogProvider);
+  }
 
   @override
   void dispose() {
@@ -56,9 +65,9 @@ class _PlannerHomeState extends ConsumerState<PlannerHome> {
     super.dispose();
   }
 
-  Future<void> search() async {
+  void search() {
     FocusManager.instance.primaryFocus?.unfocus();
-    await ref.read(foodSearchProvider.notifier).search(_query.text);
+    setState(() => _searchQuery = _query.text.trim());
   }
 
   Future<void> _openProfile() async {
@@ -94,6 +103,31 @@ class _PlannerHomeState extends ConsumerState<PlannerHome> {
       ScaffoldMessenger.of(
         context,
       ).showSnackBar(const SnackBar(content: Text('Saved to your library.')));
+    }
+  }
+
+  Future<void> editFood(Food food) async {
+    final result = await showDialog<(Food, bool)>(
+      context: context,
+      builder: (_) => ManualFoodEditor(
+        initialName: food.name,
+        initialUnit: food.unit,
+        initialFood: food,
+      ),
+    );
+    if (result == null || !mounted) return;
+    final (updated, addToPlan) = result;
+    final saved = await _save(
+      () => ref.read(plannerProvider.notifier).putFood(updated, original: food),
+      errorMessage: 'Could not update your food.',
+    );
+    if (!saved || !mounted) return;
+    if (addToPlan) {
+      await editMeal(food: updated, slot: _pendingSlot);
+    } else {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('Updated your library.')));
     }
   }
 
@@ -139,13 +173,6 @@ class _PlannerHomeState extends ConsumerState<PlannerHome> {
                 caption: 'Per 100 ${food.unit}',
               ),
               const SizedBox(height: 12),
-              FilledButton(
-                onPressed: () {
-                  Navigator.pop(sheet);
-                  _save(() => ref.read(plannerProvider.notifier).putFood(food));
-                },
-                child: const Text('Save to library'),
-              ),
               if (food.values.isEmpty)
                 TextButton(
                   onPressed: () {
@@ -154,7 +181,7 @@ class _PlannerHomeState extends ConsumerState<PlannerHome> {
                   },
                   child: const Text('Enter nutrition manually'),
                 ),
-              OutlinedButton(
+              FilledButton(
                 onPressed: () {
                   Navigator.pop(sheet);
                   editMeal(food: food, slot: _pendingSlot);
@@ -178,6 +205,7 @@ class _PlannerHomeState extends ConsumerState<PlannerHome> {
     final items = {for (final item in data.foods) item.id: item};
     final initial = existing?.food ?? template?.food ?? food;
     if (initial != null) items[initial.id] = initial;
+    // Open the library first if there is no food to plan.
     if (items.isEmpty) {
       setState(() {
         _pendingSlot = slot;
@@ -196,14 +224,52 @@ class _PlannerHomeState extends ConsumerState<PlannerHome> {
         initialSlot: slot,
       ),
     );
-    if (result != null && mounted) {
-      _pendingSlot = null;
-      await _save(() => ref.read(plannerProvider.notifier).putMeal(result));
+    if (result == null || !mounted) return;
+    _pendingSlot = null;
+    final controller = ref.read(plannerProvider.notifier);
+    if (template == null) {
+      await _save(() => controller.putMeal(result, original: existing));
+    } else {
+      final updated = result.copyWith(eaten: false);
+      await _save(() => controller.putTemplate(updated, original: template));
     }
+  }
+
+  Future<void> _addTemplateToPlan(Meal template) async {
+    final date = await _pickDate();
+    if (date == null || !mounted) return;
+
+    // Each use creates a new planned meal and keeps the template.
+    final meal = Meal(
+      newId(),
+      template.food,
+      dayKey(date),
+      template.slot,
+      template.amount,
+      false,
+    );
+    final saved = await _save(
+      () => ref.read(plannerProvider.notifier).putMeal(meal),
+    );
+    if (!saved || !mounted) return;
+    setState(() {
+      _date = date;
+      _tab = _PlannerTab.week;
+    });
   }
 
   Widget mealTile(Meal meal, {required bool template}) {
     final controller = ref.read(plannerProvider.notifier);
+    final status = meal.eaten && !template ? ' · Consumed' : '';
+
+    void editItem() {
+      if (template) {
+        editMeal(template: meal);
+      } else {
+        editMeal(existing: meal);
+      }
+    }
+
     return Card(
       child: ListTile(
         leading: Icon(
@@ -213,29 +279,37 @@ class _PlannerHomeState extends ConsumerState<PlannerHome> {
         ),
         title: Text(meal.food.name),
         subtitle: Text(
-          '${meal.slot} · ${pretty(meal.amount)} ${meal.food.unit}${meal.eaten && !template ? ' · Consumed' : ''}',
+          '${meal.slot} · ${pretty(meal.amount)} ${meal.food.unit}$status',
         ),
-        onTap: template
-            ? () => editMeal(template: meal)
-            : () => editMeal(existing: meal),
+        onTap: editItem,
         trailing: PopupMenuButton<_MealAction>(
           onSelected: (action) {
-            _save(
-              () => switch (action) {
-                _MealAction.delete =>
-                  template
-                      ? controller.removeTemplate(meal.id)
-                      : controller.removeMeal(meal.id),
-                _MealAction.saveTemplate => controller.putTemplate(
-                  meal.copyWith(id: newId(), eaten: false),
-                ),
-                _MealAction.toggleConsumed => controller.putMeal(
-                  meal.copyWith(eaten: !meal.eaten),
-                ),
-              },
-            );
+            switch (action) {
+              case _MealAction.edit:
+                editItem();
+              case _MealAction.addToPlan:
+                _addTemplateToPlan(meal);
+              case _MealAction.delete:
+                _save(
+                  () => template
+                      ? controller.removeTemplate(meal.id, original: meal)
+                      : controller.removeMeal(meal.id, original: meal),
+                );
+              case _MealAction.saveTemplate:
+                final copy = meal.copyWith(id: newId(), eaten: false);
+                _save(() => controller.putTemplate(copy));
+              case _MealAction.toggleConsumed:
+                final updated = meal.copyWith(eaten: !meal.eaten);
+                _save(() => controller.putMeal(updated, original: meal));
+            }
           },
           itemBuilder: (_) => [
+            if (template)
+              const PopupMenuItem(
+                value: _MealAction.addToPlan,
+                child: Text('Add to plan'),
+              ),
+            const PopupMenuItem(value: _MealAction.edit, child: Text('Edit')),
             if (!template)
               PopupMenuItem(
                 value: _MealAction.toggleConsumed,
@@ -258,22 +332,30 @@ class _PlannerHomeState extends ConsumerState<PlannerHome> {
     );
   }
 
+  Future<DateTime?> _pickDate() {
+    final first = DateTime(2020);
+    final last = DateTime(2100);
+    var initial = DateUtils.dateOnly(_date);
+    if (initial.isBefore(first)) initial = first;
+    if (initial.isAfter(last)) initial = last;
+    return showDatePicker(
+      context: context,
+      initialDate: initial,
+      firstDate: first,
+      lastDate: last,
+    );
+  }
+
   Widget dateSelector() => OutlinedButton.icon(
     icon: const Icon(Icons.calendar_today_outlined),
     label: Text(MaterialLocalizations.of(context).formatFullDate(_date)),
     onPressed: () async {
-      final date = await showDatePicker(
-        context: context,
-        initialDate: _date,
-        firstDate: DateTime(2020),
-        lastDate: DateTime(2100),
-      );
+      final date = await _pickDate();
       if (date != null && mounted) setState(() => _date = date);
     },
   );
 
   Widget content(PlannerData data) {
-    final searchState = ref.watch(foodSearchProvider);
     final showingToday = _tab == _PlannerTab.today;
     final showingWeek = _tab == _PlannerTab.week;
     final selectedDate = showingToday ? DateTime.now() : _date;
@@ -284,16 +366,16 @@ class _PlannerHomeState extends ConsumerState<PlannerHome> {
       _PlannerTab.library => FoodLibrary(
         query: _query,
         search: search,
-        searching: searchState.searching,
-        error: searchState.error,
-        results: searchState.online,
-        savedMatches: findSavedFoods(searchState.query, data.foods),
-        searched: searchState.query.isNotEmpty,
-        onAddManually: addManually,
         saved: data.foods,
+        searchQuery: _searchQuery,
+        onAddManually: addManually,
         onSelect: showFood,
-        onRemove: (food) =>
-            _save(() => ref.read(plannerProvider.notifier).removeFood(food.id)),
+        onEdit: editFood,
+        onRemove: (food) => _save(
+          () => ref
+              .read(plannerProvider.notifier)
+              .removeFood(food.id, original: food),
+        ),
       ),
       _PlannerTab.templates => MealTemplates(
         onOpenPlanner: () => setState(() => _tab = _PlannerTab.week),
@@ -304,6 +386,7 @@ class _PlannerHomeState extends ConsumerState<PlannerHome> {
       _PlannerTab.summary => DailySummary(
         dateSelector: dateSelector(),
         meals: meals,
+        fetchOnlineSummary: _mealSummaryApi.summarize,
       ),
       _PlannerTab.today || _PlannerTab.week => PlanDay(
         date: selectedDate,
@@ -321,10 +404,71 @@ class _PlannerHomeState extends ConsumerState<PlannerHome> {
     };
   }
 
+  String _syncMessage(PlannerSyncState sync) {
+    final error = sync.error;
+    if (error != null) {
+      if (sync.pending == 0) return error;
+      return '$error Changes saved on this device.';
+    }
+    if (!sync.connected) return 'Offline. Changes will sync when connected.';
+    if (sync.pending > 0 || !sync.receivedCloudData) return 'Syncing planner…';
+    return sync.notice ?? 'Planner synced';
+  }
+
+  Widget _plannerBody(PlannerData data) {
+    final sync = ref.watch(plannerSyncStateProvider).valueOrNull;
+    final header = <Widget>[
+      if (sync != null) ...[
+        ListTile(
+          contentPadding: EdgeInsets.zero,
+          leading: Icon(
+            sync.failed || !sync.connected
+                ? Icons.cloud_off_outlined
+                : Icons.cloud_outlined,
+          ),
+          title: Text(_syncMessage(sync)),
+          trailing: sync.failed
+              ? TextButton(
+                  onPressed: ref.read(plannerSyncProvider)?.retry,
+                  child: const Text('Retry'),
+                )
+              : null,
+        ),
+        if (sync.canImport)
+          OutlinedButton(
+            onPressed: sync.receivedCloudData
+                ? () {
+                    final store = ref.read(plannerSyncProvider)!;
+                    _save(store.importLegacy);
+                  }
+                : null,
+            child: const Text('Import plans saved on this device'),
+          ),
+      ],
+    ];
+    final page = content(data);
+    return CustomScrollView(
+      key: ValueKey(_tab),
+      slivers: [
+        SliverPadding(
+          padding: const EdgeInsets.all(20),
+          sliver: SliverMainAxisGroup(
+            slivers: [
+              if (header.isNotEmpty) SliverList.list(children: header),
+              if (_tab == _PlannerTab.library)
+                page
+              else
+                SliverToBoxAdapter(child: page),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final planner = ref.watch(plannerProvider);
-    final sync = ref.watch(plannerSyncStateProvider).valueOrNull;
     return Scaffold(
       appBar: AppBar(
         title: Text(_tab.title, style: const TextStyle(fontSize: 26)),
@@ -347,47 +491,7 @@ class _PlannerHomeState extends ConsumerState<PlannerHome> {
             child: const Text('Retry loading saved plans'),
           ),
         ),
-        data: (data) => ListView(
-          padding: const EdgeInsets.all(20),
-          children: [
-            if (sync != null) ...[
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                leading: Icon(
-                  sync.failed || !sync.connected
-                      ? Icons.cloud_off_outlined
-                      : Icons.cloud_outlined,
-                ),
-                title: Text(
-                  sync.failed
-                      ? 'Sync failed. Changes are saved on this device.'
-                      : !sync.connected
-                      ? 'Offline. Changes will sync when connected.'
-                      : sync.pending > 0 || !sync.receivedCloudData
-                      ? 'Syncing planner…'
-                      : 'Planner synced',
-                ),
-                trailing: sync.failed
-                    ? TextButton(
-                        onPressed: ref.read(plannerSyncProvider)?.retry,
-                        child: const Text('Retry'),
-                      )
-                    : null,
-              ),
-              if (sync.canImport)
-                OutlinedButton(
-                  onPressed: sync.receivedCloudData
-                      ? () {
-                          final store = ref.read(plannerSyncProvider)!;
-                          _save(store.importLegacy);
-                        }
-                      : null,
-                  child: const Text('Import plans saved on this device'),
-                ),
-            ],
-            content(data),
-          ],
-        ),
+        data: _plannerBody,
       ),
       bottomNavigationBar: NavigationBar(
         selectedIndex: _tab.index,
