@@ -119,9 +119,28 @@ class _PlannerAccessState extends State<PlannerAccess> {
           return Scaffold(
             appBar: AppBar(title: const Text('Meal & Drink Planner')),
             body: Center(
-              child: OutlinedButton(
-                onPressed: () => setState(() => _session = _observeSession()),
-                child: const Text('Retry loading sign-in'),
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Text(
+                      'Could not load sign-in.',
+                      textAlign: TextAlign.center,
+                    ),
+                    const SizedBox(height: 8),
+                    SelectableText(
+                      snapshot.error.toString(),
+                      textAlign: TextAlign.center,
+                    ),
+                    const SizedBox(height: 16),
+                    OutlinedButton(
+                      onPressed: () =>
+                          setState(() => _session = _observeSession()),
+                      child: const Text('Retry loading sign-in'),
+                    ),
+                  ],
+                ),
               ),
             ),
           );
