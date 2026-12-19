@@ -2,7 +2,7 @@ name: meal_and_drinks_planner
 description: "Plan meals, drinks, and portions."
 publish_to: 'none'
 
-version: 1.0.0+2
+version: 1.0.0+4
 
 environment:
   sdk: ^3.9.2
