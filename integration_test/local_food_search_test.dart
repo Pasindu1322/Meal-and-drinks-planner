@@ -14,7 +14,7 @@ import 'package:meal_and_drinks_planner/view/screens/planner_home.dart';
 import 'package:meal_and_drinks_planner/viewmodel/planner_view_model.dart';
 import 'package:sqflite/sqflite.dart';
 
-class _OfflineRemote implements PlannerRemote {
+class _OfflineRemote extends PlannerRemote {
   @override
   Stream<bool> get connections => Stream.value(false);
 
@@ -22,7 +22,7 @@ class _OfflineRemote implements PlannerRemote {
   Stream<Map<String, String>> get records => const Stream.empty();
 
   @override
-  Future<void> update(Map<String, String?> changes) async {
+  Future<void> update(String path, String? value, String? previous) async {
     fail('The offline test must keep changes on the device.');
   }
 }
